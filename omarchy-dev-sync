@@ -236,9 +236,13 @@ done
 
 branch_worktree() {
   local branch=$1
+  # Consume all of git's output instead of exiting on first match: an early
+  # awk exit closes the pipe while git is still writing, so git dies with
+  # SIGPIPE (141) and `set -o pipefail` fails the whole sync mid-loop.
   git worktree list --porcelain | awk -v b="refs/heads/$branch" '
     $1 == "worktree" { path = $2 }
-    $1 == "branch" && $2 == b { print path; exit }
+    $1 == "branch" && $2 == b { found = path }
+    END { if (found != "") print found }
   '
 }
 
@@ -585,7 +589,11 @@ rebuild_dev_packages() {
       terminal_warning "Warning: makepkg failed for $pkg." >&2
       return 1
     fi
-    built=$(ls -t "$dir"/*.pkg.tar.* 2>/dev/null | grep -v '\.sig$' | head -1) || built=""
+    # Read the full listing instead of piping through `head -1`: head exits
+    # after the first line while ls/grep are still writing, which raises
+    # SIGPIPE (141) under `set -o pipefail` and drops the built archive.
+    built=$(ls -t "$dir"/*.pkg.tar.* 2>/dev/null | grep -v '\.sig$' || true)
+    built=${built%%$'\n'*}
     [[ -n $built ]] || {
       terminal_warning "Warning: no package archive was built for $pkg." >&2
       return 1
