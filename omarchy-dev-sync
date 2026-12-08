@@ -8,9 +8,10 @@
 
 # Sync an Omarchy checkout with upstream and rebuild an integration branch
 # from your open PRs, so an `omarchy dev link` environment tests every
-# PR patch together. Open omarchy-pkgs PRs of yours are merged into a
-# disposable worktree for the package rebuild, so packaging fixes ship in
-# the same sync that tests them.
+# PR patch together. The omarchy-pkgs checkout is fast-forwarded on its
+# default branch when clean, and open omarchy-pkgs PRs of yours are merged
+# into a disposable worktree for the package rebuild, so packaging fixes
+# ship in the same sync that tests them.
 
 set -euo pipefail
 
@@ -19,6 +20,7 @@ source "$script_dir/lib/terminal.sh"
 terminal_init
 source "$script_dir/lib/package-state.sh"
 source "$script_dir/lib/packaged-skew.sh"
+source "$script_dir/lib/pkgs-update.sh"
 source "$script_dir/lib/build-workspace.sh"
 source "$script_dir/lib/self-update.sh"
 source "$script_dir/lib/dev-package-sources.sh"
@@ -41,6 +43,7 @@ restart=1
 pkg_build=1
 pkgs_repo=$HOME/Work/omarchy/omarchy-pkgs
 pkgs_prs=1
+pkgs_update=1
 runtime_packages="quickshell"
 self_update=1
 package_sources=1
@@ -62,6 +65,7 @@ restart=${OMARCHY_DEV_SYNC_RESTART:-$restart}
 pkg_build=${OMARCHY_DEV_SYNC_PKG:-$pkg_build}
 pkgs_repo=${OMARCHY_DEV_SYNC_PKGS_REPO:-$pkgs_repo}
 pkgs_prs=${OMARCHY_DEV_SYNC_PKGS_PRS:-$pkgs_prs}
+pkgs_update=${OMARCHY_DEV_SYNC_PKGS_UPDATE:-$pkgs_update}
 runtime_packages=${OMARCHY_DEV_SYNC_RUNTIME_PACKAGES-$runtime_packages}
 self_update=${OMARCHY_DEV_SYNC_SELF_UPDATE:-$self_update}
 package_sources=${OMARCHY_DEV_SYNC_PACKAGE_SOURCES:-$package_sources}
@@ -108,6 +112,8 @@ Environment overrides the config file:
   OMARCHY_DEV_SYNC_PKGS_REPO     omarchy-pkgs checkout (default: $pkgs_repo)
   OMARCHY_DEV_SYNC_PKGS_PRS      Merge your open omarchy-pkgs PRs for the
                                  package build (default: 1)
+  OMARCHY_DEV_SYNC_PKGS_UPDATE   Fast-forward the omarchy-pkgs checkout when
+                                 clean (default: 1)
   OMARCHY_DEV_SYNC_RUNTIME_PACKAGES  Installed runtime packages to refresh
                                  (default: quickshell; empty disables)
   OMARCHY_PKGBUILDS_DIR          Use these PKGBUILDs as-is, skipping the
@@ -712,6 +718,10 @@ if [[ $package_sources == 1 ]]; then
   ensure_dev_package_sources
 fi
 update_integrated_system
+
+if [[ -z ${OMARCHY_PKGBUILDS_DIR:-} ]]; then
+  update_pkgs_checkout "$pkgs_repo" origin "$pkgs_update"
+fi
 
 packaged_skew
 if (( pkg_build )); then

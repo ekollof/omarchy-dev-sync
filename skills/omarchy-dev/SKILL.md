@@ -22,25 +22,26 @@ integration branch.
   executable, typically symlinked onto PATH as `omarchy-dev-sync`).
   Config lives in `~/.config/omarchy-dev-sync/config`
   (`repo`, `upstream`, `fork`, `head`, `integration`, `self_update`, `package_sources`, `pkgs_repo`,
-  `pkgs_prs`, `runtime_packages`) and optional `extra-branches` / `extra-prs` (override the directory with
+  `pkgs_prs`, `pkgs_update`, `runtime_packages`) and optional `extra-branches` / `extra-prs` (override the directory with
   `OMARCHY_DEV_SYNC_CONFIG`; environment variables win over the file).
   Defaults: `repo=~/src/omarchy`, `upstream=origin`, `fork=fork`,
   `head=quattro`, `integration=integration-prs`,
-  `pkgs_repo=~/Work/omarchy/omarchy-pkgs`, `pkgs_prs=1`.
+  `pkgs_repo=~/Work/omarchy/omarchy-pkgs`, `pkgs_prs=1`, `pkgs_update=1`.
 - `integration-prs` (or your configured `integration` name): disposable
   integration branch = `$upstream/$head` plus a merge of every open PR. It
   is the normally-active checkout so the live desktop runs all PRs together.
   **Never edit it directly** — it is rebuilt by the script and force-pushed
   to the fork with `--force-with-lease`.
 - Packaging checkout: omarchy-pkgs (default `~/Work/omarchy/omarchy-pkgs`),
-  consumed read-only at whatever is checked out (normally `master`).
-  When the script rebuilds the dev packages it first merges your open
-  omarchy-pkgs PRs into a disposable worktree and builds from there, so
-  packaging fixes ship in the same sync that tests them. The checkout
-  itself is never modified and nothing pkgs-side is pushed. Point
+  fast-forwarded on its default branch when clean. When the script rebuilds
+  the dev packages it first merges your open omarchy-pkgs PRs into a
+  disposable worktree and builds from there, so packaging fixes ship in the
+  same sync that tests them. The checkout never receives PR patches and
+  nothing pkgs-side is pushed. Set `pkgs_update=0` (or
+  `OMARCHY_DEV_SYNC_PKGS_UPDATE=0`) to leave the checkout untouched. Point
   `OMARCHY_PKGBUILDS_DIR` at a directory to use those PKGBUILDs as-is and
-  skip the PR merge; set `pkgs_prs=0` (or `OMARCHY_DEV_SYNC_PKGS_PRS=0`)
-  to always build from the checkout.
+  skip both the update and the PR merge; set `pkgs_prs=0` (or
+  `OMARCHY_DEV_SYNC_PKGS_PRS=0`) to always build from the checkout.
 
 ## Workflow
 
