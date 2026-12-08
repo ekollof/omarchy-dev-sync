@@ -313,33 +313,75 @@ fi
 
 old_integration=$(git rev-parse --verify "refs/heads/$integration" 2>/dev/null || true)
 
-# The colour_only/denied template lists in theme-staging-test.sh are
-# append-only sets: upstream and PRs each add entries, so the conflict is
-# always two versions of one array line. A sorted union of both sides is the
-# correct resolution, and the test itself fails loudly if a template is
-# misplaced, so a wrong union gets caught downstream.
+# The colour_only/denied template lists in theme-staging-test.sh are sets:
+# upstream and PRs each add entries and retire templates. Merge them per
+# array against the merge base so additions from either side survive while a
+# template either side retired stays retired. Git often puts adjacent array
+# changes in one conflict block, so every line in the block is parsed. The
+# test itself fails loudly if a template is unclassified, so a wrong merge
+# gets caught downstream.
 resolve_theme_staging_union() {
   local conflicted
   conflicted=$(git diff --name-only --diff-filter=U)
   [[ $conflicted == "test/shell.d/theme-staging-test.sh" ]] || return 1
   python3 - <<'PYEOF' || return 1
 import re
+import subprocess
+
 p = "test/shell.d/theme-staging-test.sh"
+array_line = re.compile(r"(\w+)=\((.*)\)")
+block = re.compile(
+    r"^<<<<<<< [^\n]*\n(.*?)^=======\n(.*?)^>>>>>>> [^\n]*\n",
+    re.S | re.M,
+)
+
+base = {}
+try:
+    base_text = subprocess.run(
+        ["git", "show", f":1:{p}"],
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+except subprocess.CalledProcessError:
+    base_text = ""
+for line in base_text.splitlines():
+    match = array_line.fullmatch(line)
+    if match:
+        base[match.group(1)] = match.group(2).split()
+
+def parse_side(text):
+    arrays = []
+    for line in text.splitlines():
+        match = array_line.fullmatch(line)
+        if not match:
+            return None
+        arrays.append((match.group(1), match.group(2).split()))
+    return arrays
+
+def resolve(match):
+    # zdiff3 adds a ||||||| base section; the index already provides it.
+    ours_text = re.split(
+        r"^\|\|\|\|\|\|\| ", match.group(1), maxsplit=1, flags=re.M
+    )[0]
+    ours, theirs = parse_side(ours_text), parse_side(match.group(2))
+    if not ours or not theirs or [name for name, _ in ours] != [name for name, _ in theirs]:
+        raise SystemExit(1)
+    lines = []
+    for (name, ours_items), (_, theirs_items) in zip(ours, theirs):
+        before = set(base.get(name, []))
+        merged = (
+            (set(ours_items) & set(theirs_items))
+            | (set(ours_items) - before)
+            | (set(theirs_items) - before)
+        )
+        lines.append(f"{name}=({' '.join(sorted(merged))})")
+    return "\n".join(lines) + "\n"
+
 s = open(p).read()
-pattern = r"<<<<<<< HEAD\n(.*?)\n=======\n(.*?)\n>>>>>>> [^\n]*\n"
-blocks = re.findall(pattern, s, re.S)
-if not blocks:
+s, count = block.subn(resolve, s)
+if count == 0 or "<<<<<<< " in s or ">>>>>>> " in s:
     raise SystemExit(1)
-for ours, theirs in blocks:
-    m1 = re.fullmatch(r"(\w+)=\((.*)\)", ours)
-    m2 = re.fullmatch(r"(\w+)=\((.*)\)", theirs)
-    if not (m1 and m2 and m1.group(1) == m2.group(1)):
-        raise SystemExit(1)
-    items = dict.fromkeys(m1.group(2).split() + m2.group(2).split())
-    union = m1.group(1) + "=(" + " ".join(sorted(items)) + ")"
-    s, n = re.subn(pattern, union + "\n", s, count=1, flags=re.S)
-    if n != 1:
-        raise SystemExit(1)
 open(p, "w").write(s)
 PYEOF
 }

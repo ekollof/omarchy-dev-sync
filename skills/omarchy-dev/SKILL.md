@@ -112,10 +112,12 @@ PR ownership follows GitHub CLI's active account through `--author @me`, for bot
 
 ## Known environment quirks
 
-- The script auto-resolves append-only conflicts in
-  `test/shell.d/theme-staging-test.sh` (`colour_only` / `denied` arrays) as
-  a sorted union. Any other conflict aborts the rebuild and restores the
-  previous integration branch. Packaging fetch failures or unresolved merge conflicts stop the refresh;
+- The script auto-resolves conflicts in
+  `test/shell.d/theme-staging-test.sh` (`colour_only` / `denied` arrays) by
+  merging each array against the merge base: additions from either side
+  survive, while a template either side retired stays retired. Adjacent
+  arrays may arrive in one conflict block. Any other conflict aborts the
+  rebuild and restores the previous integration branch. Packaging fetch failures or unresolved merge conflicts stop the refresh;
   rerere can reuse a verified manual resolution, but the script does not invent
   packaging logic resolutions. Independent upstream pkgver changes and PR
   pkgrel increases in the two dev PKGBUILDs are combined automatically only

@@ -216,3 +216,46 @@ echo 0.3.1-1.1 > "$TEST_VERSION"
     assert result.returncode != 0
     assert run(['git', 'rev-parse', 'HEAD'], source) == old_head
     print('ok - invalid selected PR leaves integration untouched')
+    # Adjacent template-classification arrays conflict as one block; merge
+    # them per array from the base so retirements survive and additions from
+    # both sides are kept.
+    run(['git', 'switch', '-q', 'quattro'], source)
+    theme_test = source / 'test/shell.d/theme-staging-test.sh'
+    theme_test.parent.mkdir(parents=True)
+    theme_test.write_text(
+        'denied=(alpha bravo)\n'
+        'colour_only=(charlie)\n'
+        'for tpl in "$ROOT"/default/themed/*.tpl; do\n'
+        '  :\n'
+        'done\n'
+    )
+    run(['git', 'add', '.'], source)
+    run(['git', 'commit', '-qm', 'base template classification'], source)
+    run(['git', 'switch', '-qc', 'theme-pr'], source)
+    theme_test.write_text(
+        'denied=(alpha bravo extra)\n'
+        'colour_only=(charlie echo)\n'
+        'for tpl in "$ROOT"/default/themed/*.tpl; do\n'
+        '  :\n'
+        'done\n'
+    )
+    run(['git', 'commit', '-qam', 'PR classifies its template'], source)
+    run(['git', 'push', '-q', 'fork', 'theme-pr'], source)
+    run(['git', 'switch', '-q', 'quattro'], source)
+    theme_test.write_text(
+        'denied=(alpha)\n'
+        'colour_only=(charlie delta)\n'
+        'for tpl in "$ROOT"/default/themed/*.tpl; do\n'
+        '  :\n'
+        'done\n'
+    )
+    run(['git', 'commit', '-qam', 'upstream retires bravo'], source)
+    run(['git', 'push', '-q', 'upstream', 'quattro'], source)
+    (config / 'extra-prs').unlink()
+    (config / 'extra-branches').write_text('theme-pr\n')
+    env['TEST_PKGS_PRS'] = ''
+    run(command, env=env)
+    merged = run(['git', 'show', 'integration-prs:test/shell.d/theme-staging-test.sh'], source)
+    assert 'denied=(alpha extra)\n' in merged, merged
+    assert 'colour_only=(charlie delta echo)\n' in merged, merged
+    print('ok - adjacent template classification conflicts merge as base-aware sets')
