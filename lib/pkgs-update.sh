@@ -26,7 +26,12 @@ update_pkgs_checkout() {
     echo "Warning: packaging checkout is detached; not updated." >&2
     return 0
   fi
-  [[ $current == "$base" ]] || return 0
+  if [[ $current != "$base" ]]; then
+    # Keep the local default branch current behind a packaging integration
+    # checkout. Ignore refs checked out in another worktree.
+    git -C "$repo" fetch --quiet "$remote" "$base:$base" 2>/dev/null || true
+    return 0
+  fi
   if ! git -C "$repo" diff --quiet || ! git -C "$repo" diff --cached --quiet; then
     echo "Warning: packaging checkout has local changes; not updated." >&2
     return 0

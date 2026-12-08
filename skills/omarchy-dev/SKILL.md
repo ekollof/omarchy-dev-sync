@@ -22,26 +22,28 @@ integration branch.
   executable, typically symlinked onto PATH as `omarchy-dev-sync`).
   Config lives in `~/.config/omarchy-dev-sync/config`
   (`repo`, `upstream`, `fork`, `head`, `integration`, `self_update`, `package_sources`, `pkgs_repo`,
-  `pkgs_prs`, `pkgs_update`, `runtime_packages`) and optional `extra-branches` / `extra-prs` (override the directory with
+  `pkgs_prs`, `pkgs_update`, `pkgs_integration`, `pkgs_push`, `runtime_packages`) and optional `extra-branches` / `extra-prs` (override the directory with
   `OMARCHY_DEV_SYNC_CONFIG`; environment variables win over the file).
   Defaults: `repo=~/src/omarchy`, `upstream=origin`, `fork=fork`,
   `head=quattro`, `integration=integration-prs`,
-  `pkgs_repo=~/Work/omarchy/omarchy-pkgs`, `pkgs_prs=1`, `pkgs_update=1`.
+  `pkgs_repo=~/Work/omarchy/omarchy-pkgs`, `pkgs_prs=1`, `pkgs_update=1`,
+  `pkgs_integration=integration-pkgs`, `pkgs_push=1`.
 - `integration-prs` (or your configured `integration` name): disposable
   integration branch = `$upstream/$head` plus a merge of every open PR. It
   is the normally-active checkout so the live desktop runs all PRs together.
   **Never edit it directly** — it is rebuilt by the script and force-pushed
   to the fork with `--force-with-lease`.
 - Packaging checkout: omarchy-pkgs (default `~/Work/omarchy/omarchy-pkgs`),
-  fast-forwarded on its default branch when clean. When the script rebuilds
-  the dev packages it first merges your open omarchy-pkgs PRs into a
-  disposable worktree and builds from there, so packaging fixes ship in the
-  same sync that tests them. The checkout never receives PR patches and
-  nothing pkgs-side is pushed. Set `pkgs_update=0` (or
-  `OMARCHY_DEV_SYNC_PKGS_UPDATE=0`) to leave the checkout untouched. Point
-  `OMARCHY_PKGBUILDS_DIR` at a directory to use those PKGBUILDs as-is and
-  skip both the update and the PR merge; set `pkgs_prs=0` (or
-  `OMARCHY_DEV_SYNC_PKGS_PRS=0`) to always build from the checkout.
+  fast-forwarded on its default branch when clean. A persistent
+  `integration-pkgs` branch is rebuilt from that base plus your open
+  omarchy-pkgs PRs and checked out for the package build. A dirty checkout
+  or one with `integration-pkgs` checked out elsewhere falls back to a
+  disposable worktree. The branch is pushed to the packaging `fork` remote
+  when present. Set `pkgs_update=0` to leave the checkout untouched,
+  `pkgs_push=0` to keep the branch local, or point `OMARCHY_PKGBUILDS_DIR`
+  at a directory to use those PKGBUILDs as-is and skip the checkout update,
+  branch rebuild and PR merge. Set `pkgs_prs=0` (or
+  `OMARCHY_DEV_SYNC_PKGS_PRS=0`) to build only the upstream default branch.
 
 ## Workflow
 
@@ -60,8 +62,9 @@ integration branch.
    restart with guidance instead of failing the sync; the build loads at the
    next login or after `omarchy restart shell`. Flags: `--no-restart` skips the shell
    restart, `--no-pkg` skips the package rebuild. The package refresh
-   includes your open omarchy-pkgs PRs (merged into a throwaway worktree),
-   so verify packaging changes by running the sync and checking the
+   includes your open omarchy-pkgs PRs (merged into `integration-pkgs`, or a
+   throwaway worktree when the checkout is dirty or that branch is checked
+   out elsewhere), so verify packaging changes by running the sync and checking the
    installed packages, not just the checkout.
    `extra-prs` can include reviewed upstream PRs by other authors, one number
    per line. No duplicate fork PR is needed.

@@ -175,7 +175,10 @@ echo 0.3.1-1.1 > "$TEST_VERSION"
     run(['git', 'commit', '-qm', 'base recipes'], pkgs_repo)
     pkgs_remote = temp / 'pkgs-upstream.git'
     run(['git', 'clone', '-q', '--bare', str(pkgs_repo), str(pkgs_remote)])
+    pkgs_fork = temp / 'pkgs-fork.git'
+    run(['git', 'clone', '-q', '--bare', str(pkgs_repo), str(pkgs_fork)])
     run(['git', 'remote', 'add', 'origin', str(pkgs_remote)], pkgs_repo)
+    run(['git', 'remote', 'add', 'fork', str(pkgs_fork)], pkgs_repo)
     run(['git', 'symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/master'], pkgs_repo)
     run(['git', 'switch', '-qc', 'packaging-pr'], pkgs_repo)
     (packages / 'omarchy-dev/pr-hook.patch').write_text('selected package patch\n')
@@ -187,8 +190,11 @@ echo 0.3.1-1.1 > "$TEST_VERSION"
     before_builds = len(log.read_text().splitlines())
     run(command, env=env)
     assert len(log.read_text().splitlines()) == before_builds + 2
-    assert not (packages / 'omarchy-dev/pr-hook.patch').exists()
-    print('ok - packaging PR recipes trigger builds without modifying the packaging checkout')
+    assert run(['git', 'branch', '--show-current'], pkgs_repo).strip() == 'integration-pkgs'
+    assert (packages / 'omarchy-dev/pr-hook.patch').exists()
+    assert run(['git', 'rev-parse', 'integration-pkgs'], pkgs_repo).strip() == \
+        run(['git', 'rev-parse', 'integration-pkgs'], pkgs_fork).strip()
+    print('ok - packaging PR recipes are merged into integration-pkgs and pushed')
     (temp / 'api-fail').touch()
     result = subprocess.run(command, env=env, capture_output=True, text=True)
     assert result.returncode != 0
@@ -205,11 +211,14 @@ echo 0.3.1-1.1 > "$TEST_VERSION"
     recipe.write_text(recipe.read_text().replace('pkgrel=1', 'pkgrel=3'))
     run(['git', 'commit', '-qam', 'upstream conflicting recipe'], pkgs_repo)
     run(['git', 'push', '-q', 'origin', 'master'], pkgs_repo)
+    old_integration = run(['git', 'rev-parse', 'integration-pkgs'], pkgs_repo).strip()
     result = subprocess.run(command, env=env, capture_output=True, text=True)
     assert result.returncode != 0
     assert 'unresolved conflict in omarchy-pkgs PR #645' in result.stderr
+    assert run(['git', 'branch', '--show-current'], pkgs_repo).strip() == 'master'
+    assert run(['git', 'rev-parse', 'integration-pkgs'], pkgs_repo).strip() == old_integration
     assert len(log.read_text().splitlines()) == before_builds + 2
-    print('ok - unresolved packaging merge conflicts stop instead of dropping the PR')
+    print('ok - unresolved packaging merge conflicts stop and restore the integration branch')
     (config / 'extra-prs').write_text('not-a-pr\n')
     old_head = run(['git', 'rev-parse', 'HEAD'], source)
     result = subprocess.run(command, env=env, capture_output=True, text=True)

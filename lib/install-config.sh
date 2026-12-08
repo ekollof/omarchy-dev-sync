@@ -4,7 +4,7 @@
 initialize_sync_config() {
   local name value selection
   local -a names=(repo upstream fork head integration restart pkg_build pkgs_repo
-    pkgs_prs pkgs_update runtime_packages self_update package_sources system_update
+    pkgs_prs pkgs_update pkgs_integration pkgs_push runtime_packages self_update package_sources system_update
     agent_on_failure disabled_quirks)
   mkdir -p "$config_dir" || return 1
   if [[ ! -e $config_dir/config && ! -L $config_dir/config ]]; then
@@ -22,6 +22,8 @@ initialize_sync_config() {
             pkg_build) value=${OMARCHY_DEV_SYNC_PKG:-1} ;;
             pkgs_prs) value=${OMARCHY_DEV_SYNC_PKGS_PRS:-1} ;;
             pkgs_update) value=${OMARCHY_DEV_SYNC_PKGS_UPDATE:-1} ;;
+            pkgs_integration) value=${OMARCHY_DEV_SYNC_PKGS_INTEGRATION:-integration-pkgs} ;;
+            pkgs_push) value=${OMARCHY_DEV_SYNC_PKGS_PUSH:-1} ;;
             runtime_packages) value=${OMARCHY_DEV_SYNC_RUNTIME_PACKAGES-quickshell} ;;
             self_update) value=${OMARCHY_DEV_SYNC_SELF_UPDATE:-1} ;;
             package_sources) value=${OMARCHY_DEV_SYNC_PACKAGE_SOURCES:-1} ;;

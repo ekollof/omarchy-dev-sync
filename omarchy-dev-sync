@@ -9,9 +9,9 @@
 # Sync an Omarchy checkout with upstream and rebuild an integration branch
 # from your open PRs, so an `omarchy dev link` environment tests every
 # PR patch together. The omarchy-pkgs checkout is fast-forwarded on its
-# default branch when clean, and open omarchy-pkgs PRs of yours are merged
-# into a disposable worktree for the package rebuild, so packaging fixes
-# ship in the same sync that tests them.
+# default branch when clean; a persistent integration-pkgs branch is rebuilt
+# from that base plus your open omarchy-pkgs PRs, and the dev packages build
+# from it. The branch is pushed to the packaging fork when that remote exists.
 
 set -euo pipefail
 
@@ -44,6 +44,8 @@ pkg_build=1
 pkgs_repo=$HOME/Work/omarchy/omarchy-pkgs
 pkgs_prs=1
 pkgs_update=1
+pkgs_integration=integration-pkgs
+pkgs_push=1
 runtime_packages="quickshell"
 self_update=1
 package_sources=1
@@ -66,6 +68,8 @@ pkg_build=${OMARCHY_DEV_SYNC_PKG:-$pkg_build}
 pkgs_repo=${OMARCHY_DEV_SYNC_PKGS_REPO:-$pkgs_repo}
 pkgs_prs=${OMARCHY_DEV_SYNC_PKGS_PRS:-$pkgs_prs}
 pkgs_update=${OMARCHY_DEV_SYNC_PKGS_UPDATE:-$pkgs_update}
+pkgs_integration=${OMARCHY_DEV_SYNC_PKGS_INTEGRATION:-$pkgs_integration}
+pkgs_push=${OMARCHY_DEV_SYNC_PKGS_PUSH:-$pkgs_push}
 runtime_packages=${OMARCHY_DEV_SYNC_RUNTIME_PACKAGES-$runtime_packages}
 self_update=${OMARCHY_DEV_SYNC_SELF_UPDATE:-$self_update}
 package_sources=${OMARCHY_DEV_SYNC_PACKAGE_SOURCES:-$package_sources}
@@ -114,6 +118,10 @@ Environment overrides the config file:
                                  package build (default: 1)
   OMARCHY_DEV_SYNC_PKGS_UPDATE   Fast-forward the omarchy-pkgs checkout when
                                  clean (default: 1)
+  OMARCHY_DEV_SYNC_PKGS_INTEGRATION  Persistent packaging integration branch
+                                 (default: integration-pkgs)
+  OMARCHY_DEV_SYNC_PKGS_PUSH     Push that branch to the packaging fork when
+                                 the remote exists (default: 1)
   OMARCHY_DEV_SYNC_RUNTIME_PACKAGES  Installed runtime packages to refresh
                                  (default: quickshell; empty disables)
   OMARCHY_PKGBUILDS_DIR          Use these PKGBUILDs as-is, skipping the
@@ -475,11 +483,12 @@ fi
 newest=$(git rev-parse --short HEAD)
 pr_count=${#merge_refs[@]}
 
-# Build the dev packages from a disposable worktree of the pkgs checkout
-# with your open omarchy-pkgs PRs merged, so packaging fixes ship in the
-# same sync that tests them. The checkout itself is never touched and
-# nothing is pushed: the worktree is removed after the build. Fetch or
-# unresolved merge failures stop the package refresh instead of dropping PRs.
+# Rebuild a persistent packaging integration branch from the upstream default
+# branch plus your open omarchy-pkgs PRs, and build the dev packages from it.
+# The checkout is used directly when clean; a dirty checkout or one with the
+# integration branch checked out elsewhere gets a disposable worktree instead.
+# The branch is pushed to the packaging fork when that remote exists. Fetch or
+# unresolved merge failures stop package refresh instead of dropping PRs.
 # Git rerere may reuse a conflict resolution previously verified by hand.
 pkgs_worktree=""
 pkgs_pkgbuilds_dir=""
@@ -489,14 +498,93 @@ cleanup_pkgs_worktree() {
   fi
   pkgs_worktree=""
 }
+
+merge_pkgs_prs() {
+  local checkout=$1 n conflicted merge_output
+  for n in "${@:2}"; do
+    if ! git -C "$checkout" fetch --quiet origin "pull/$n/head" 2>/dev/null; then
+      terminal_error "Error: could not fetch omarchy-pkgs PR #$n; refusing to omit it." >&2
+      return 1
+    fi
+    if ! merge_output=$(git -C "$checkout" merge --quiet --no-edit FETCH_HEAD 2>&1); then
+      conflicted=$(git -C "$checkout" diff --name-only --diff-filter=U)
+      if [[ -n $conflicted ]]; then
+        if run_quirks resolve-packages "$checkout"; then
+          conflicted=$(git -C "$checkout" diff --name-only --diff-filter=U)
+        else
+          quirk_status=$?
+          (( quirk_status == 2 )) || return 1
+        fi
+      fi
+      if [[ -n $conflicted ]]; then
+        terminal_error "Error: unresolved conflict in omarchy-pkgs PR #$n; refusing to omit it." >&2
+        printf '%s\n' "$merge_output" "$conflicted" >&2
+        git -C "$checkout" merge --abort 2>/dev/null || true
+        return 1
+      fi
+      git -C "$checkout" commit --quiet --no-edit || return 1
+      echo "Committed resolved packaging PR #$n."
+    fi
+  done
+}
+
+prepare_pkgs_worktree() {
+  local base=$1
+  shift
+  pkgs_worktree=$(mktemp -d "$build_workspace/pkgs.XXXXXX") || return 1
+  if ! git -C "$pkgs_repo" worktree add --detach --quiet "$pkgs_worktree" "$base" 2>/dev/null; then
+    terminal_error "Error: could not create the omarchy-pkgs worktree." >&2
+    cleanup_pkgs_worktree
+    return 1
+  fi
+  if (( $# > 0 )) && ! merge_pkgs_prs "$pkgs_worktree" "$@"; then
+    cleanup_pkgs_worktree
+    return 1
+  fi
+  if [[ ! -f $pkgs_worktree/pkgbuilds/omarchy-dev/PKGBUILD ]]; then
+    terminal_error "Error: merged omarchy-pkgs tree has no PKGBUILDs." >&2
+    cleanup_pkgs_worktree
+    return 1
+  fi
+  pkgs_pkgbuilds_dir=$pkgs_worktree/pkgbuilds
+}
+
+push_pkgs_integration() {
+  local remote_tip
+  (( pkgs_push )) || return 0
+  if ! git -C "$pkgs_repo" remote get-url "$fork" >/dev/null 2>&1; then
+    echo "No $fork remote in $pkgs_repo; $pkgs_integration kept local."
+    return 0
+  fi
+  if git -C "$pkgs_repo" fetch --quiet "$fork" "$pkgs_integration" 2>/dev/null; then
+    remote_tip=$(git -C "$pkgs_repo" rev-parse --verify "refs/remotes/$fork/$pkgs_integration" 2>/dev/null || true)
+  else
+    remote_tip=
+    terminal_warning "Warning: could not re-fetch $fork/$pkgs_integration; not pushing." >&2
+  fi
+  if [[ -n $remote_tip ]]; then
+    if git -C "$pkgs_repo" push --quiet "$fork" "refs/heads/$pkgs_integration" --force-with-lease="refs/heads/$pkgs_integration:$remote_tip"; then
+      git -C "$pkgs_repo" branch -u "$fork/$pkgs_integration" >/dev/null
+      echo "Pushed omarchy-pkgs $pkgs_integration to $fork."
+    else
+      terminal_warning "Warning: omarchy-pkgs $pkgs_integration push skipped (remote moved or push failed)." >&2
+    fi
+  elif git -C "$pkgs_repo" show-ref --verify --quiet "refs/remotes/$fork/$pkgs_integration"; then
+    terminal_warning "Warning: omarchy-pkgs $pkgs_integration push skipped (could not refresh $fork/$pkgs_integration)." >&2
+  elif git -C "$pkgs_repo" push --quiet -u "$fork" "refs/heads/$pkgs_integration"; then
+    echo "Pushed omarchy-pkgs $pkgs_integration to $fork (new branch)."
+  else
+    terminal_warning "Warning: omarchy-pkgs $pkgs_integration push skipped (creating $fork/$pkgs_integration failed)." >&2
+  fi
+}
+
 prepare_pkgs_build_dir() {
-  local slug pkgs_slug_url base pr_numbers n conflicted merge_output
+  local slug pkgs_slug_url base pr_numbers integration_worktree start_branch start_sha old_integration
   pkgs_pkgbuilds_dir=${OMARCHY_PKGBUILDS_DIR:-$pkgs_repo/pkgbuilds}
   if [[ -n ${OMARCHY_PKGBUILDS_DIR:-} ]]; then
     echo "Using OMARCHY_PKGBUILDS_DIR as-is; open omarchy-pkgs PRs will not be merged."
     return 0
   fi
-  (( pkgs_prs )) || return 0
   if [[ ! -d $pkgs_repo/.git ]]; then
     return 0
   fi
@@ -511,57 +599,73 @@ prepare_pkgs_build_dir() {
   slug=${pkgs_slug_url#*github.com[:/]}
   slug=${slug%.git}
   base=$(git -C "$pkgs_repo" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null) || base=""
-  if [[ -z $slug || -z $base ]]; then
+  if [[ -z $base ]]; then
     terminal_error "Error: could not resolve the omarchy-pkgs upstream." >&2
     return 1
   fi
-  if ! pr_numbers=$(gh pr list --repo "$slug" --author @me --state open --json number --jq '.[].number' 2>/dev/null); then
-    terminal_error "Error: gh pr list failed for $slug; refusing to omit packaging patches." >&2
-    return 1
-  fi
-  pr_numbers=$(printf '%s\n' "$pr_numbers" | sort -n | tr '\n' ' ')
-  pkgs_worktree=$(mktemp -d "$build_workspace/pkgs.XXXXXX") || return 1
-  if ! git -C "$pkgs_repo" worktree add --detach --quiet "$pkgs_worktree" "$base" 2>/dev/null; then
-    terminal_error "Error: could not create the omarchy-pkgs worktree." >&2
-    cleanup_pkgs_worktree
-    return 1
-  fi
-  if [[ -n ${pr_numbers// /} ]]; then
-    echo "Merging open omarchy-pkgs PRs for the package build:$pr_numbers"
-  else
-    echo "Using current $base packaging recipes (no open packaging PRs)."
-  fi
-  for n in $pr_numbers; do
-    if ! git -C "$pkgs_worktree" fetch --quiet origin "pull/$n/head" 2>/dev/null; then
-      terminal_error "Error: could not fetch omarchy-pkgs PR #$n; refusing to omit it." >&2
+  pr_numbers=""
+  if (( pkgs_prs )); then
+    if [[ -z $slug ]]; then
+      terminal_error "Error: could not resolve the omarchy-pkgs upstream." >&2
       return 1
     fi
-    if ! merge_output=$(git -C "$pkgs_worktree" merge --quiet --no-edit FETCH_HEAD 2>&1); then
-      conflicted=$(git -C "$pkgs_worktree" diff --name-only --diff-filter=U)
-      if [[ -n $conflicted ]]; then
-        if run_quirks resolve-packages "$pkgs_worktree"; then
-          conflicted=$(git -C "$pkgs_worktree" diff --name-only --diff-filter=U)
-        else
-          quirk_status=$?
-          (( quirk_status == 2 )) || return 1
-        fi
-      fi
-      if [[ -n $conflicted ]]; then
-        terminal_error "Error: unresolved conflict in omarchy-pkgs PR #$n; refusing to omit it." >&2
-        printf '%s\n' "$merge_output" "$conflicted" >&2
-        git -C "$pkgs_worktree" merge --abort 2>/dev/null || true
-        return 1
-      fi
-      git -C "$pkgs_worktree" commit --quiet --no-edit || return 1
-      echo "Committed resolved packaging PR #$n."
+    if ! pr_numbers=$(gh pr list --repo "$slug" --author @me --state open --json number --jq '.[].number' 2>/dev/null); then
+      terminal_error "Error: gh pr list failed for $slug; refusing to omit packaging patches." >&2
+      return 1
     fi
-  done
-  if [[ ! -f $pkgs_worktree/pkgbuilds/omarchy-dev/PKGBUILD ]]; then
+    pr_numbers=$(printf '%s\n' "$pr_numbers" | sort -n | tr '\n' ' ')
+  fi
+
+  integration_worktree=$(git -C "$pkgs_repo" worktree list --porcelain | awk -v b="refs/heads/$pkgs_integration" '
+    $1 == "worktree" { path = $2 }
+    $1 == "branch" && $2 == b { found = path }
+    END { if (found != "") print found }
+  ')
+  start_branch=$(git -C "$pkgs_repo" symbolic-ref --quiet --short HEAD 2>/dev/null) || start_branch=""
+  start_sha=$(git -C "$pkgs_repo" rev-parse HEAD 2>/dev/null) || start_sha=""
+  old_integration=$(git -C "$pkgs_repo" rev-parse --verify "refs/heads/$pkgs_integration" 2>/dev/null || true)
+
+  if [[ -n $integration_worktree && $integration_worktree != "$pkgs_repo" ]]; then
+    terminal_warning "Warning: $pkgs_integration is checked out in $integration_worktree; building packaging PRs in a disposable worktree." >&2
+    prepare_pkgs_worktree "$base" $pr_numbers
+    return
+  fi
+  if ! git -C "$pkgs_repo" diff --quiet || ! git -C "$pkgs_repo" diff --cached --quiet; then
+    terminal_warning "Warning: omarchy-pkgs checkout has local changes; building packaging PRs in a disposable worktree." >&2
+    prepare_pkgs_worktree "$base" $pr_numbers
+    return
+  fi
+  if ! git -C "$pkgs_repo" checkout -q --no-track -B "$pkgs_integration" "$base" 2>/dev/null; then
+    terminal_warning "Warning: could not check out $pkgs_integration; building packaging PRs in a disposable worktree." >&2
+    prepare_pkgs_worktree "$base" $pr_numbers
+    return
+  fi
+  if [[ -n ${pr_numbers// /} ]]; then
+    echo "Merging open omarchy-pkgs PRs into $pkgs_integration:$pr_numbers"
+    if ! merge_pkgs_prs "$pkgs_repo" $pr_numbers; then
+      git -C "$pkgs_repo" merge --abort 2>/dev/null || true
+      if [[ -n $old_integration ]]; then
+        git -C "$pkgs_repo" checkout -q -B "$pkgs_integration" "$old_integration" 2>/dev/null || true
+      fi
+      if [[ -n $start_branch ]]; then
+        git -C "$pkgs_repo" checkout -q "$start_branch" 2>/dev/null || true
+      elif [[ -n $start_sha ]]; then
+        git -C "$pkgs_repo" checkout -q --detach "$start_sha" 2>/dev/null || true
+      fi
+      if [[ -z $old_integration ]]; then
+        git -C "$pkgs_repo" branch -D "$pkgs_integration" 2>/dev/null || true
+      fi
+      return 1
+    fi
+  else
+    echo "No open omarchy-pkgs PRs; $pkgs_integration tracks $base."
+  fi
+  if [[ ! -f $pkgs_repo/pkgbuilds/omarchy-dev/PKGBUILD ]]; then
     terminal_error "Error: merged omarchy-pkgs tree has no PKGBUILDs." >&2
-    cleanup_pkgs_worktree
     return 1
   fi
-  pkgs_pkgbuilds_dir=$pkgs_worktree/pkgbuilds
+  pkgs_pkgbuilds_dir=$pkgs_repo/pkgbuilds
+  push_pkgs_integration
 }
 
 # Rebuild and install the dev packages from the rebuilt checkout, so the

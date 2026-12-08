@@ -116,14 +116,15 @@ with tempfile.TemporaryDirectory() as directory:
     print('ok - detached checkout is left alone')
 
     run('git', 'switch', '-qc', 'feature', cwd=clone)
-    publish(publisher, 'pkgrel 7', {'PKGBUILD': 'pkgrel=7\n'})
+    target = publish(publisher, 'pkgrel 7', {'PKGBUILD': 'pkgrel=7\n'})
     before = git('rev-parse', 'HEAD', cwd=clone)
     result = update(clone)
     assert 'Updated' not in result.stdout + result.stderr
     assert git('rev-parse', 'HEAD', cwd=clone) == before
+    assert git('rev-parse', 'master', cwd=clone) == target
     run('git', 'switch', '-q', 'master', cwd=clone)
     run('git', 'reset', '--hard', 'origin/master', cwd=clone)
-    print('ok - a non-default branch is left alone')
+    print('ok - a non-default branch is left alone while the base ref advances')
 
     (clone / 'newfile').write_text('local version\n')
     publish(publisher, 'add newfile', {'newfile': 'remote version\n'})
