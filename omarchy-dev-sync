@@ -550,31 +550,48 @@ prepare_pkgs_worktree() {
 }
 
 push_pkgs_integration() {
-  local remote_tip
+  local remote_tip pkgs_fork candidate url upstream_url
   (( pkgs_push )) || return 0
-  if ! git -C "$pkgs_repo" remote get-url "$fork" >/dev/null 2>&1; then
-    echo "No $fork remote in $pkgs_repo; $pkgs_integration kept local."
+  # The packaging checkout names its remotes independently of the source
+  # checkout (origin is upstream there, fork is yours), so $fork from the
+  # source config can point at upstream omarchy-pkgs. Prefer a fork remote
+  # whose slug differs from the upstream slug; never push to upstream.
+  upstream_url=$(git -C "$pkgs_repo" remote get-url origin 2>/dev/null) || upstream_url=""
+  upstream_url=${upstream_url#*github.com[:/]}
+  upstream_url=${upstream_url%.git}
+  pkgs_fork=""
+  for candidate in fork "$fork"; do
+    url=$(git -C "$pkgs_repo" remote get-url "$candidate" 2>/dev/null) || continue
+    url=${url#*github.com[:/]}
+    url=${url%.git}
+    if [[ -n $url && $url != "$upstream_url" ]]; then
+      pkgs_fork=$candidate
+      break
+    fi
+  done
+  if [[ -z $pkgs_fork ]]; then
+    echo "No packaging fork remote in $pkgs_repo; $pkgs_integration kept local."
     return 0
   fi
-  if git -C "$pkgs_repo" fetch --quiet "$fork" "$pkgs_integration" 2>/dev/null; then
-    remote_tip=$(git -C "$pkgs_repo" rev-parse --verify "refs/remotes/$fork/$pkgs_integration" 2>/dev/null || true)
+  if git -C "$pkgs_repo" fetch --quiet "$pkgs_fork" "$pkgs_integration" 2>/dev/null; then
+    remote_tip=$(git -C "$pkgs_repo" rev-parse --verify "refs/remotes/$pkgs_fork/$pkgs_integration" 2>/dev/null || true)
   else
     remote_tip=
-    terminal_warning "Warning: could not re-fetch $fork/$pkgs_integration; not pushing." >&2
+    terminal_warning "Warning: could not re-fetch $pkgs_fork/$pkgs_integration; not pushing." >&2
   fi
   if [[ -n $remote_tip ]]; then
-    if git -C "$pkgs_repo" push --quiet "$fork" "refs/heads/$pkgs_integration" --force-with-lease="refs/heads/$pkgs_integration:$remote_tip"; then
-      git -C "$pkgs_repo" branch -u "$fork/$pkgs_integration" >/dev/null
-      echo "Pushed omarchy-pkgs $pkgs_integration to $fork."
+    if git -C "$pkgs_repo" push --quiet "$pkgs_fork" "refs/heads/$pkgs_integration" --force-with-lease="refs/heads/$pkgs_integration:$remote_tip"; then
+      git -C "$pkgs_repo" branch -u "$pkgs_fork/$pkgs_integration" >/dev/null
+      echo "Pushed omarchy-pkgs $pkgs_integration to $pkgs_fork."
     else
       terminal_warning "Warning: omarchy-pkgs $pkgs_integration push skipped (remote moved or push failed)." >&2
     fi
-  elif git -C "$pkgs_repo" show-ref --verify --quiet "refs/remotes/$fork/$pkgs_integration"; then
-    terminal_warning "Warning: omarchy-pkgs $pkgs_integration push skipped (could not refresh $fork/$pkgs_integration)." >&2
-  elif git -C "$pkgs_repo" push --quiet -u "$fork" "refs/heads/$pkgs_integration"; then
-    echo "Pushed omarchy-pkgs $pkgs_integration to $fork (new branch)."
+  elif git -C "$pkgs_repo" show-ref --verify --quiet "refs/remotes/$pkgs_fork/$pkgs_integration"; then
+    terminal_warning "Warning: omarchy-pkgs $pkgs_integration push skipped (could not refresh $pkgs_fork/$pkgs_integration)." >&2
+  elif git -C "$pkgs_repo" push --quiet -u "$pkgs_fork" "refs/heads/$pkgs_integration"; then
+    echo "Pushed omarchy-pkgs $pkgs_integration to $pkgs_fork (new branch)."
   else
-    terminal_warning "Warning: omarchy-pkgs $pkgs_integration push skipped (creating $fork/$pkgs_integration failed)." >&2
+    terminal_warning "Warning: omarchy-pkgs $pkgs_integration push skipped (creating $pkgs_fork/$pkgs_integration failed)." >&2
   fi
 }
 
