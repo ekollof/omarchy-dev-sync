@@ -1,14 +1,15 @@
 ---
 name: omarchy-dev
-description: Use when working on Omarchy source contributions from a dev-linked checkout — integration branch rebuilds with omarchy-dev-sync, PR branches, gh PR checks. Triggers on omarchy dev, dev link, omarchy-dev-sync, integration branch, PR updates or comments.
+description: Use when working on Omarchy source contributions from a dev-linked checkout — integration branch rebuilds with omarchy-dev-sync (source integration-prs and packaging integration-pkgs), PR branches, gh PR checks. Triggers on omarchy dev, dev link, omarchy-dev-sync, integration branch, integration-pkgs, package integration, PR updates or comments.
 license: MIT
 ---
 
 # Omarchy Dev Setup
 
 This machine contributes to Omarchy from a dev-linked fork checkout. The live
-desktop runs the checkout, and all open PRs are tested together on one
-integration branch.
+desktop runs the checkout, and all open source PRs are tested together on one
+integration branch; open packaging PRs are tested together on a second,
+packaging integration branch.
 
 ## Layout
 
@@ -36,10 +37,16 @@ integration branch.
 - Packaging checkout: omarchy-pkgs (default `~/Work/omarchy/omarchy-pkgs`),
   fast-forwarded on its default branch when clean. A persistent
   `integration-pkgs` branch is rebuilt from that base plus your open
-  omarchy-pkgs PRs and checked out for the package build. A dirty checkout
-  or one with `integration-pkgs` checked out elsewhere falls back to a
-  disposable worktree. The branch is pushed to the packaging `fork` remote
-  when present. Set `pkgs_update=0` to leave the checkout untouched,
+  omarchy-pkgs PRs and checked out for the package build, so the checkout
+  ends on `integration-pkgs`, not its default branch — that is expected, not
+  a diverged master. **Never edit `integration-pkgs` directly**; like
+  `integration-prs` it is a disposable rebuild force-pushed to the fork with
+  `--force-with-lease` (unless `pkgs_push=0`), and local and fork copies can
+  diverge between syncs. A dirty checkout or one with `integration-pkgs`
+  checked out elsewhere falls back to a disposable worktree and leaves the
+  persistent branch stale for that run; check the sync log before claiming
+  it current. The branch is pushed to the packaging `fork` remote when
+  present. Set `pkgs_update=0` to leave the checkout untouched,
   `pkgs_push=0` to keep the branch local, or point `OMARCHY_PKGBUILDS_DIR`
   at a directory to use those PKGBUILDs as-is and skip the checkout update,
   branch rebuild and PR merge. Set `pkgs_prs=0` (or
@@ -48,7 +55,8 @@ integration branch.
 ## Workflow
 
 1. Do feature/fix work on the individual PR branch (`fix/...`,
-   `feature/...`), never on the integration branch.
+   `feature/...`), never on either integration branch (`integration-prs`,
+   `integration-pkgs`).
 2. Commits are atomic with succinct messages (e.g. `fix(bar): ...` plus a
    matching `test(bar): ...` commit, following the branch's existing style).
 3. Push the PR branch (use `--force-with-lease` if local history was
@@ -65,7 +73,10 @@ integration branch.
    includes your open omarchy-pkgs PRs (merged into `integration-pkgs`, or a
    throwaway worktree when the checkout is dirty or that branch is checked
    out elsewhere), so verify packaging changes by running the sync and checking the
-   installed packages, not just the checkout.
+   installed packages, not just the checkout. Report both integration heads
+   and push results (`integration-prs` plus `integration-pkgs`) when a sync
+   is part of the answer; a pushed branch alone does not prove the packages
+   installed.
    `extra-prs` can include reviewed upstream PRs by other authors, one number
    per line. No duplicate fork PR is needed.
    Closed/merged and deleted PR selections are removed automatically from
@@ -104,6 +115,16 @@ PR ownership follows GitHub CLI's active account through `--author @me`, for bot
 - `mergeable=UNKNOWN` right after upstream moves is usually GitHub
   recompute lag; a clean local `omarchy-dev-sync` rebuild means no real
   conflict.
+- Cross-check both integrations before reporting state: every open source
+  PR head is an ancestor of the live `integration-prs`, and every open
+  omarchy-pkgs PR head is an ancestor of `integration-pkgs` (locally and,
+  after a push, on the packaging fork). The omarchy-pkgs checkout sitting on
+  `integration-pkgs` is the normal post-sync state. If that sync fell back
+  to a worktree, used `OMARCHY_PKGBUILDS_DIR`, or did not push
+  (`pkgs_push=0` or no fork remote), say `integration-pkgs` is stale or
+  local-only instead of current, and verify the installed dev package
+  versions (`pacman -Q omarchy-dev omarchy-settings-dev`) as the ground
+  truth for what was built.
 - **Never post PR comments without explicit user approval** — draft the
   reply and confirm first.
 - Closing a PR drops it from the next integration rebuild, which is what
@@ -112,7 +133,7 @@ PR ownership follows GitHub CLI's active account through `--author @me`, for bot
   canonical alternative is merely identified (closing a working menu-plugin
   fix in favor of a not-yet-merged competing PR emptied the live menu
   clone's Apps list). Closing an omarchy-pkgs PR likewise drops it from the
-  next package build.
+  next package build and the next `integration-pkgs` rebuild.
 
 ## Known environment quirks
 
@@ -121,7 +142,9 @@ PR ownership follows GitHub CLI's active account through `--author @me`, for bot
   merging each array against the merge base: additions from either side
   survive, while a template either side retired stays retired. Adjacent
   arrays may arrive in one conflict block. Any other conflict aborts the
-  rebuild and restores the previous integration branch. Packaging fetch failures or unresolved merge conflicts stop the refresh;
+  rebuild and restores the previous integration branch. Packaging fetch failures or unresolved merge conflicts stop the refresh; an unresolved
+  omarchy-pkgs PR conflict also aborts the package refresh and restores the
+  previous `integration-pkgs`;
   rerere can reuse a verified manual resolution, but the script does not invent
   packaging logic resolutions. Independent upstream pkgver changes and PR
   pkgrel increases in the two dev PKGBUILDs are combined automatically only
