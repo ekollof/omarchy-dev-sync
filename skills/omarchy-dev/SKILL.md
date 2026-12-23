@@ -11,6 +11,21 @@ desktop runs the checkout, and all open source PRs are tested together on one
 integration branch; open packaging PRs are tested together on a second,
 packaging integration branch.
 
+## Before anything
+
+Re-read the agent instructions before starting any task. They are the
+contract for how work happens on this machine and they change over time:
+
+- `~/.agents/AGENTS.md` — instructions for every coding agent.
+- `~/Work/omarchy/AGENTS.md` (staging area), plus the current-state
+  summary in `~/Work/omarchy/MEMORY.md`.
+- `AGENTS.md` in the checkout you will touch (usually `~/src/omarchy`),
+  plus the matching guide under its `agents/skills/` for the area of
+  the change.
+
+Do not rely on remembered copies from earlier sessions; read the files
+as they are now, then proceed.
+
 ## Layout
 
 - Checkout: the Omarchy clone (default `~/src/omarchy`), dev-linked via
