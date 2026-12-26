@@ -27,8 +27,19 @@ packaged_skew "$installed"
 cp "$repo/bin/omarchy-test" "$installed/usr/bin/omarchy-test"
 packaged_skew "$installed"
 [[ ${#PACKAGED_SKEW[@]} == 0 ]]
+mkdir -p "$repo/shell/plugins" "$installed/usr/share/omarchy/shell/plugins"
+printf 'shell\n' >"$repo/shell/plugins/test.qml"
+packaged_skew "$installed"
+[[ ${PACKAGED_SKEW[*]} == shell/plugins/test.qml ]]
+cp "$repo/shell/plugins/test.qml" "$installed/usr/share/omarchy/shell/plugins/test.qml"
+printf 'changed shell\n' >>"$repo/shell/plugins/test.qml"
+packaged_skew "$installed"
+[[ ${PACKAGED_SKEW[*]} == shell/plugins/test.qml ]]
+cp "$repo/shell/plugins/test.qml" "$installed/usr/share/omarchy/shell/plugins/test.qml"
+packaged_skew "$installed"
+[[ ${#PACKAGED_SKEW[@]} == 0 ]]
 repo="$stage/empty"
 mkdir -p "$repo"
 packaged_skew "$installed"
 [[ ${#PACKAGED_SKEW[@]} == 0 ]]
-echo 'PASS: missing and changed commands/helpers trigger refresh; matching and empty trees do not'
+echo 'PASS: missing and changed commands/helpers/shell files trigger refresh; matching and empty trees do not'
