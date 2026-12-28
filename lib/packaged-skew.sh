@@ -24,6 +24,11 @@ packaged_skew() {
           $(readlink -f "$source_file") == "${script_dir:-}/omarchy-dev-sync" ]]; then
       continue
     fi
+    # Locally built *-core binaries (gitignored) are build artifacts, not
+    # packaged commands; their packaged copies come from the recipes.
+    case $source_file in
+      "$repo"/bin/omarchy-*-core) continue ;;
+    esac
     relative=${source_file#"$repo"/}
     if [[ $relative == bin/* ]]; then
       installed_file="$installed_root/usr/bin/${source_file##*/}"

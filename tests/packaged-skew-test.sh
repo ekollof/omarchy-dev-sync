@@ -38,6 +38,9 @@ packaged_skew "$installed"
 cp "$repo/shell/plugins/test.qml" "$installed/usr/share/omarchy/shell/plugins/test.qml"
 packaged_skew "$installed"
 [[ ${#PACKAGED_SKEW[@]} == 0 ]]
+printf 'built core\n' >"$repo/bin/omarchy-theme-core"
+packaged_skew "$installed"
+[[ ${#PACKAGED_SKEW[@]} == 0 ]]
 repo="$stage/empty"
 mkdir -p "$repo"
 packaged_skew "$installed"
